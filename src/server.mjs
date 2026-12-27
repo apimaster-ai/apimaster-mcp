@@ -55,22 +55,23 @@ function status(value) {
 
 function imageResult(response) {
   const row = firstRecord(response);
-  const id = jobId(row);
-  if (id) return result({ taskId: id, status: status(row?.status) });
-  const rows = Array.isArray(response?.data) ? response.data : row?.result?.images;
+  const task = jobId(row);
+  const state = status(row?.status);
+  const rows = row?.result?.images ?? response?.data;
   const imageUrls = Array.isArray(rows) ? rows.flatMap(image => {
-    const url = httpsUrl(image?.url);
-    return url ? [url] : [];
+    const urls = Array.isArray(image?.url) ? image.url : [image?.url];
+    return urls.map(httpsUrl).filter(Boolean);
   }).slice(0, 4) : [];
-  if (imageUrls.length) return result({ status: "succeeded", imageUrls });
+  if (imageUrls.length) return result({ status: "succeeded", ...(task ? { taskId: task } : {}), imageUrls });
+  if (task) return result({ taskId: task, status: state });
   return result({
-    status: status(row?.status),
+    status: state,
     detail: "No image URL was returned. Use the original request key to check the stored response in the API. Do not generate again to recover it.",
   });
 }
 
 export function createServer(apiKey, { allowGeneration = false } = {}) {
-  const server = new McpServer({ name: "apimaster", version: "0.1.0" });
+  const server = new McpServer({ name: "apimaster", version: "0.1.1" });
 
   async function request(path, { body, key, signal, timeout = 20_000 } = {}) {
     let response;
@@ -143,10 +144,12 @@ export function createServer(apiKey, { allowGeneration = false } = {}) {
     return result({ models: models.slice(offset, offset + 100), nextOffset: offset + 100 < models.length ? offset + 100 : null });
   });
 
-  add("apimaster_generate_image", "Generate one image. Billable. Keep a unique request key before submitting. Read the original response after a timeout.", {
+  add("apimaster_generate_image", "Generate one image. Billable. Keep a unique request key before submitting. Use the original receipt to recover after a timeout.", {
     model: modelId, prompt, requestKey, confirmed: billable,
-  }, createsJob, async ({ model, prompt, requestKey }, signal) => {
-    const response = await request("/images/generations", {
+    asynchronous: z.boolean().default(false).describe("Use the async API only when supported by the selected model."),
+  }, createsJob, async ({ model, prompt, requestKey, asynchronous }, signal) => {
+    const endpoint = asynchronous ? "/images/generations/async" : "/images/generations";
+    const response = await request(endpoint, {
       body: { model, prompt, n: 1 }, key: requestKey, signal, timeout: 180_000,
     });
     return imageResult(response);
@@ -155,6 +158,30 @@ export function createServer(apiKey, { allowGeneration = false } = {}) {
   add("apimaster_get_image", "Read the original image submission by request key. This lookup starts no generation.", {
     requestKey,
   }, readOnly, async ({ requestKey }, signal) => imageResult(await request("/image-submissions/by-key/response", { key: requestKey, signal })));
+
+  add("apimaster_get_image_receipt", "Read the original image submission status and customer billing receipt. This lookup starts no generation.", {
+    requestKey,
+  }, readOnly, async ({ requestKey }, signal) => {
+    const row = firstRecord(await request("/image-submissions/by-key", { key: requestKey, signal }));
+    const billing = row?.customer_billing;
+    const netAmount = billing?.net_amount;
+    return result({
+      status: status(row?.status),
+      taskId: jobId(row),
+      billingFinal: billing?.final === true,
+      ...(typeof netAmount === "string" && /^\d{1,15}(?:\.\d{1,12})?$/.test(netAmount)
+        && /^[A-Z]{3}$/.test(billing.currency ?? "")
+        ? { netAmount, currency: billing.currency }
+        : {}),
+    });
+  });
+
+  add("apimaster_get_image_task", "Check an existing async image task by task ID and the model used to submit it.", {
+    taskId, model: modelId,
+  }, readOnly, async ({ taskId, model }, signal) => {
+    const query = new URLSearchParams({ model });
+    return imageResult(await request(`/tasks/${taskId}?${query}`, { signal }));
+  });
 
   add("apimaster_create_video", "Submit one billable text-to-video job. Keep the task ID. Do not automatically resubmit after an error.", {
     model: modelId, prompt, requestKey, confirmed: billable,

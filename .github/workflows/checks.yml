@@ -1,0 +1,90 @@
+name: Checks
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Tests, dependency audit and installable package
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node: [22, 24]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: ${{ matrix.node }}
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts --no-audit
+      - run: npm audit --omit=dev --audit-level=low --registry=https://registry.npmjs.org
+      - run: npm test
+      - name: Pack and test installation
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive=$(npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP")
+          cd "$RUNNER_TEMP"
+          tar -tzf "$archive" | sort > pack-files.txt
+          diff -u <(printf '%s\n' package/LICENSE package/README.md package/SECURITY.md package/bin/apimaster-mcp.mjs package/npm-shrinkwrap.json package/package.json package/src/server.mjs) pack-files.txt
+          npm install --prefix "$RUNNER_TEMP/installed" --ignore-scripts --no-audit "./$archive"
+          node --input-type=module - "$RUNNER_TEMP/installed/node_modules/.bin/apimaster-mcp" <<'JS'
+          import assert from "node:assert/strict";
+          import { spawnSync } from "node:child_process";
+          const check = spawnSync(process.argv[2], [], { env: { ...process.env, APIMASTER_API_KEY: "" }, encoding: "utf8", timeout: 5000 });
+          assert.equal(check.status, 1, check.error?.message);
+          assert.match(check.stderr, /Set APIMASTER_API_KEY/);
+          assert.equal(check.stdout, "");
+          JS
+      - name: Upload audited package
+        if: matrix.node == 24
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: apimaster-mcp-package
+          path: ${{ runner.temp }}/apimaster-mcp-*.tgz
+          if-no-files-found: error
+
+  secrets:
+    name: Credential scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Scan Git history
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl --fail --location --silent --show-error --retry 3 -o gitleaks.tar.gz \
+            https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
+          echo '551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  gitleaks.tar.gz' | sha256sum --check
+          tar -xzf gitleaks.tar.gz gitleaks
+          ./gitleaks git --redact --no-banner "$GITHUB_WORKSPACE"
+
+  container:
+    name: Container build and startup
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - run: docker build --pull --tag apimaster-mcp:test .
+      - name: Verify non-root startup with a read-only filesystem
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(docker image inspect --format '{{.Config.User}}' apimaster-mcp:test)" = node
+          set +e
+          output=$(docker run --rm --read-only --network none --cap-drop ALL apimaster-mcp:test 2>&1)
+          status=$?
+          set -e
+          test "$status" -eq 1
+          grep -q 'Set APIMASTER_API_KEY' <<< "$output"

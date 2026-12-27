@@ -1,0 +1,14 @@
+{
+  "name": "apimaster",
+  "displayName": "APIMaster",
+  "version": "0.1.1",
+  "description": "Use hosted APIMaster MCP in Cursor with browser authorization.",
+  "author": {
+    "name": "APIMaster"
+  },
+  "homepage": "https://apimaster.ai/mcp/setup",
+  "repository": "https://github.com/apimaster-ai/apimaster-mcp",
+  "license": "MIT",
+  "keywords": ["mcp", "image-generation", "video-generation"],
+  "mcpServers": "./mcp.json"
+}
