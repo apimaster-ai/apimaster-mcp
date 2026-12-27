@@ -1,0 +1,7 @@
+{
+  "mcpServers": {
+    "apimaster": {
+      "url": "https://apimaster.ai/mcp"
+    }
+  }
+}

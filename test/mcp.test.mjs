@@ -47,7 +47,7 @@ test("local generation is off by default and listing uses a read-only request", 
     }),
   });
   const { tools } = await client.listTools();
-  assert.deepEqual(tools.map(tool => tool.name).sort(), ["apimaster_get_image", "apimaster_get_video", "apimaster_list_models"]);
+  assert.deepEqual(tools.map(tool => tool.name).sort(), ["apimaster_get_image", "apimaster_get_image_receipt", "apimaster_get_image_task", "apimaster_get_video", "apimaster_list_models"]);
   const listing = data(await call(client, "apimaster_list_models", { kind: "image" }));
   assert.deepEqual(listing.models, [{ id: "example-image", image: true, video: false }]);
   assert.equal(calls.length, 1);
@@ -136,4 +136,47 @@ test("the published entry point completes the MCP handshake over stdio", async t
   const { tools } = await client.listTools();
   assert.ok(tools.some(tool => tool.name === "apimaster_list_models"));
   assert.ok(tools.every(tool => tool.annotations.readOnlyHint));
+});
+
+test("async image submission and polling use the original task and sanitize results", async t => {
+  const { client, calls } = await setup(t, {
+    allowGeneration: true,
+    respond: () => calls.length === 1
+      ? Response.json({ data: [{ task_id: "fixture-task", status: "submitted" }] }, { status: 202 })
+      : Response.json({ data: { task_id: "fixture-task", status: "succeeded", result: { images: [
+        { url: ["https://example.com/image.png", "http://example.com/image.png"] },
+      ] } } }),
+  });
+  const image = data(await call(client, "apimaster_generate_image", { ...imageArgs, asynchronous: true }));
+  assert.deepEqual(image, { taskId: "fixture-task", status: "submitted" });
+  assert.equal(calls[0].url, "https://apimaster.ai/v1/images/generations/async");
+  assert.equal(calls[0].headers["Idempotency-Key"], imageArgs.requestKey);
+  const completed = data(await call(client, "apimaster_get_image_task", { model: "fixture/namespace", taskId: image.taskId }));
+  assert.deepEqual(completed, { taskId: "fixture-task", status: "succeeded", imageUrls: ["https://example.com/image.png"] });
+  assert.equal(calls[1].url, "https://apimaster.ai/v1/tasks/fixture-task?model=fixture%2Fnamespace");
+  assert.deepEqual(calls.map(call => call.method), ["POST", "GET"]);
+});
+
+test("original image receipts only expose validated, customer-facing amounts", async t => {
+  const { client, calls } = await setup(t, {
+    respond: () => Response.json({ data: {
+      status: "accepted", retry_safe: false, task_id: "fixture-task",
+      customer_billing: { net_amount: "0.0315", currency: "USD", final: true, extra: fakeKey },
+    } }),
+  });
+  const receipt = data(await call(client, "apimaster_get_image_receipt", { requestKey: imageArgs.requestKey }));
+  assert.deepEqual(receipt, { status: "accepted", taskId: "fixture-task", billingFinal: true, netAmount: "0.0315", currency: "USD" });
+  assert.equal(calls[0].url, "https://apimaster.ai/v1/image-submissions/by-key");
+  assert.equal(calls[0].method, "GET");
+  assert.equal(calls[0].headers["Idempotency-Key"], imageArgs.requestKey);
+});
+
+test("the public client stops reading an oversized response", async t => {
+  const { client, calls } = await setup(t, {
+    respond: () => new Response(new Uint8Array(8 * 1024 * 1024 + 1)),
+  });
+  const reply = await call(client, "apimaster_get_image", { requestKey: imageArgs.requestKey });
+  assert.equal(reply.isError, true);
+  assert.match(reply.content[0].text, /oversized/);
+  assert.equal(calls.length, 1);
 });

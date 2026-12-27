@@ -1,0 +1,7 @@
+*
+!package.json
+!npm-shrinkwrap.json
+!bin/
+!bin/apimaster-mcp.mjs
+!src/
+!src/server.mjs
