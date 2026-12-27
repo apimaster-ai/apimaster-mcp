@@ -1,0 +1,16 @@
+{
+  "name": "apimaster-mcp",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Local MCP connector for the public APIMaster API",
+  "type": "module",
+  "license": "MIT",
+  "homepage": "https://apimaster.ai/mcp/setup",
+  "engines": { "node": ">=22" },
+  "scripts": { "start": "node bin/apimaster-mcp.mjs", "test": "node --test" },
+  "files": ["bin", "src", "LICENSE", "SECURITY.md"],
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.3",
+    "zod": "4.6.7"
+  }
+}
