@@ -1,5 +1,7 @@
 # APIMaster MCP
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-apimaster-ai-apimaster-mcp-2a19d365/badge.svg)](https://www.tensorblock.co/mcp/servers/github-apimaster-ai-apimaster-mcp-2a19d365)
+
 Connect Claude Code, Codex, Cursor, or another MCP client to [APIMaster](https://apimaster.ai/). List the models available to your account, generate an image or video, and recover existing jobs. Generation uses your APIMaster balance.
 
 ## Hosted MCP (recommended)
